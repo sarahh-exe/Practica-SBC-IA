@@ -3,6 +3,7 @@
 ;;; Cargar DESPUES de comun.clp y ANTES de salud.clp.
 ;;; =====================================================================
 
+
 ;;; ------------------ 1. DEFINICION DE CLASES ------------------------
 (defclass Condicion_Salud
 (is-a USER)
@@ -18,10 +19,14 @@
     (is-a USER)
     (slot id_persona (type STRING))
     (slot edad (type INTEGER))
-    (slot nivel_forma (type SYMBOL))
+    (slot nivel_forma
+        (type SYMBOL)
+        (allowed-symbols sedentario bajo medio alto))
     (slot escala_borg (type INTEGER) (default -1))
-    (slot historial_caidas (type SYMBOL))
-    (slot problemas_movilidad (type SYMBOL))
+    (slot historial_caidas (type INTEGER) (range 0 100))
+    (slot problemas_movilidad
+        (type SYMBOL)
+        (allowed-symbols normal reducida severa))
     (multislot padece_de (type INSTANCE))
     (multislot prioriza_objetivo (type INSTANCE))
     (multislot tiene_programa (type INSTANCE)))
@@ -29,15 +34,20 @@
 (defclass Ejercicio
     (is-a USER)
     (slot nombre_ejercicio (type SYMBOL))
-    (slot intensidad (type SYMBOL))
-    (slot dificultad (type SYMBOL))
+    (slot intensidad
+        (type SYMBOL)
+        (allowed-symbols baja moderada alta))
+    (slot dificultad
+        (type SYMBOL)
+        (allowed-symbols baja media alta))
     (slot duracion_recomendada (type INTEGER))
     (slot repeticiones (type INTEGER) (default 0))
     (slot material_necesario (type STRING))
     (multislot trabaja_objetivo (type INSTANCE))
     (multislot indicado_para (type INSTANCE))
     (multislot contraindicado_para (type INSTANCE)))
-    (defclass Deporte
+
+(defclass Deporte
     (is-a Ejercicio))
 
 (defclass Ejercicio_Calentamiento
@@ -74,7 +84,9 @@
 
 (defclass Programa_Ejercicio
     (is-a USER)
-    (slot nivel_programa (type SYMBOL))
+    (slot nivel_programa
+        (type SYMBOL)
+        (allowed-symbols inicial mejora mantenimiento))
     (slot dias_semana (type INTEGER))
     (multislot compuesto_por_sesion (type INSTANCE)))
 
@@ -318,29 +330,41 @@
     (material_necesario "silla estable")
     (trabaja_objetivo [obj-equilibrio])))
 
-;;; ------------------ 3. REGLA DE VERIFICACION -----------------------
-(defrule ontologia-verificar-catalogo
-(declare (salience 95))
-=>
-(bind ?n-ej (length$ (find-all-instances ((?x Ejercicio)) TRUE)))
-(bind ?n-obj (length$ (find-all-instances ((?x Objetivo_Ejercicio)) TRUE)))
-(bind ?n-cond (length$ (find-all-instances ((?x Condicion_Salud)) TRUE)))
-(printout t "[ONTOLOGIA] Ejercicios: " ?n-ej
-            " | Objetivos: " ?n-obj
-            " | Condiciones: " ?n-cond crlf))
+;;; ------------------ 3. COMPATIBILIDAD CON EL CUESTIONARIO -----------
+;;; Devuelve un NOMBRE DE INSTANCIA CLIPS para el simbolo del perfil.
+;;; Ejemplo: (condicion-a-instancia Condicion_Diabetes) -> [cond-diabetes]
+;;; Si la condicion no existe, devuelve FALSE.
+;;; En salud.clp comparar estos nombres con las referencias de indicado_para
+;;; y contraindicado_para (que usan nombres de instancia).
+(deffunction condicion-a-instancia (?condicion)
+   (if (eq ?condicion Condicion_Diabetes) then
+      (return [cond-diabetes]))
+   (if (eq ?condicion Condicion_Obesidad_Sobrepeso) then
+      (return [cond-obesidad-sobrepeso]))
+   (if (eq ?condicion Condicion_Cardiovascular_Hipertension) then
+      (return [cond-cardiovascular-hipertension]))
+   (if (eq ?condicion Condicion_Respiratoria) then
+      (return [cond-respiratoria]))
+   (if (eq ?condicion Condicion_Osteoporosis) then
+      (return [cond-osteoporosis]))
+   (if (eq ?condicion Condicion_Musculoesqueletica) then
+      (return [cond-musculoesqueletica]))
+   (if (eq ?condicion Condicion_Historial_Caidas) then
+      (return [cond-historial-caidas]))
+   (if (eq ?condicion Condicion_Problemas_Movilidad) then
+      (return [cond-problemas-movilidad]))
+   FALSE)
 
-(defrule ontologia-verificar-relaciones-ejercicio
-(declare (salience 90))
-(object (is-a Ejercicio)
-        (nombre_ejercicio ?nombre)
-        (intensidad ?int)
-        (duracion_recomendada ?dur)
-        (trabaja_objetivo $?objs)
-        (indicado_para $?inds)
-        (contraindicado_para $?contras))
-=>
-(printout t "  - " ?nombre
-            " [int=" ?int ", dur=" ?dur "min]"
-            " -> objs=" ?objs
-            " | ind=" ?inds
-            " | contra=" ?contras crlf))
+;;; ------------------ 4. VERIFICACION MANUAL --------------------------
+;;; Invocar DESPUES de (reset): (verificar-ontologia)
+;;; No se ejecuta automaticamente con (run).
+(deffunction verificar-ontologia ()
+   (bind ?n-ej (length$ (find-all-instances ((?x Ejercicio)) TRUE)))
+   (bind ?n-obj (length$ (find-all-instances ((?x Objetivo_Ejercicio)) TRUE)))
+   (bind ?n-cond (length$ (find-all-instances ((?x Condicion_Salud)) TRUE)))
+   (printout t "[ONTOLOGIA] Ejercicios: " ?n-ej
+               " | Objetivos: " ?n-obj
+               " | Condiciones: " ?n-cond crlf)
+   (if (or (neq ?n-ej 25) (neq ?n-obj 4) (neq ?n-cond 8)) then
+      (printout t "[AVISO] Revisar las instancias cargadas." crlf))
+   TRUE)
