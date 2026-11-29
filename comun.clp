@@ -9,8 +9,7 @@
 ; - Los nombres de ejercicios y condiciones deben coincidir con la
 ;   ontologia convertida a CLIPS (ej.: Caminar, Condicion_Diabetes).
 ; - La duracion siempre se expresa en minutos.
-; - Borg = -1 significa "aun no preguntado". Acordad la escala
-;   (6-20 o CR10) antes de definir validaciones y umbrales.
+; - Borg = -1 significa "aun no preguntado". 
 ; - Las reglas que generen un candidato deben haber comprobado su seguridad.
 ; =====================================================================
 
