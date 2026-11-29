@@ -1,399 +1,462 @@
 ;;; =====================================================================
-;;; salud.clp - Seleccion, seguridad, priorizacion y candidatos
-;;; Cargar DESPUES de comun.clp y ontologia.clp.
+;;; MODULO SALUD (salud.clp) - Evaluacion, seleccion y adaptacion
+;;; Cargar despues de comun.clp y ontologia.clp.
+;;; Requiere: historial-caidas INTEGER en comun.clp.
+;;; Usa: condicion-a-instancia, definida en ontologia.clp.
+;;; Genera candidatos segun la plantilla ejercicio-candidato de comun.clp.
+;;; IMPORTANTE: las contraindicaciones de la ontologia siguen pendientes.
+;;; Los limites por numero de caidas son heuristicas para esta practica,
+;;; no una evaluacion medica ni una garantia de seguridad.
 ;;; =====================================================================
 
 (deftemplate perfil-recibido-seleccion
-    (slot edad (type INTEGER))
-    (slot nivel-forma (type SYMBOL))
-    (slot nivel-programa (type SYMBOL))
-    (slot borg (type INTEGER))
-    (slot historial-caidas (type SYMBOL))
-    (slot movilidad (type SYMBOL))
-    (multislot condiciones (type SYMBOL)))
+  (slot edad (type INTEGER))
+  (slot nivel-forma (type SYMBOL))
+  (slot borg (type INTEGER))
+  (slot historial-caidas (type INTEGER))
+  (slot movilidad (type SYMBOL))
+  (multislot condiciones (type SYMBOL)))
+
+(deftemplate ejercicio-evaluado
+  (slot ejercicio (type INSTANCE))
+  (slot nombre (type SYMBOL))
+  (slot estado-adecuacion
+     (type SYMBOL)
+     (allowed-symbols adecuado condicionado no-adecuado))
+  (slot motivo (type STRING)))
+
+(deftemplate respaldo-ontologico-ejercicio
+  (slot nombre (type SYMBOL))
+  (slot indicado-por-condicion (type SYMBOL) (allowed-symbols si no))
+  (multislot condiciones-indicadas (type SYMBOL)))
+
+(deftemplate precaucion-ejercicio
+  (slot nombre (type SYMBOL))
+  (slot tipo-precaucion (type SYMBOL))
+  (slot detalle (type STRING)))
+
+(deftemplate ejercicio-priorizado
+  (slot ejercicio (type INSTANCE))
+  (slot nombre (type SYMBOL))
+  (slot estado-adecuacion (type SYMBOL))
+  (slot alineacion-objetivo
+     (type SYMBOL)
+     (allowed-symbols objetivo-prioritario objetivo-secundario))
+  (slot respaldo-condicion
+     (type SYMBOL)
+     (allowed-symbols indicado-por-condicion sin-indicacion-especifica))
+  (slot nivel-cautela
+     (type SYMBOL)
+     (allowed-symbols sin-precaucion con-precaucion))
+  (slot categoria-preferencia
+     (type SYMBOL)
+     (allowed-symbols preferente condicionado-o-secundario respaldo))
+  (multislot objetivos-cubiertos (type SYMBOL))
+  (slot duracion-adaptada (type INTEGER))
+  (slot intensidad-adaptada (type SYMBOL))
+  (slot pauta-adaptacion (type STRING)))
+
+;;; La conversion entre condiciones de perfil e instancias se realiza
+;;; mediante condicion-a-instancia, definida en ontologia.clp.
 
 ;;; ---------------------------------------------------------------------
-;;; 1. Recibir el perfil creado por el companero 1
+;;; 1. Recepcion del perfil en fase seleccion
 ;;; ---------------------------------------------------------------------
 (defrule salud-recibir-perfil
-(declare (salience 50))
-(estado (fase seleccion))
-(evaluacion-completa)
-(perfil-usuario (edad ?edad)
+  (declare (salience 40))
+  ?st <- (estado (fase seleccion))
+  (perfil-usuario (edad ?edad)
+                  (nivel-forma ?nf)
+                  (borg ?borg)
+                  (historial-caidas ?caidas)
+                  (movilidad ?mov)
+                  (condiciones $?conds))
+  (not (perfil-recibido-seleccion))
+  =>
+  (assert (perfil-recibido-seleccion
+            (edad ?edad)
             (nivel-forma ?nf)
-            (nivel-programa ?np)
             (borg ?borg)
             (historial-caidas ?caidas)
             (movilidad ?mov)
-            (condiciones $?conds))
-(not (perfil-recibido-seleccion))
-=>
-(assert (perfil-recibido-seleccion
-        (edad ?edad)
-        (nivel-forma ?nf)
-        (nivel-programa ?np)
-        (borg ?borg)
-        (historial-caidas ?caidas)
-        (movilidad ?mov)
-        (condiciones ?conds)))
-(printout t "[SALUD] Perfil recibido: edad=" ?edad
-        " | forma=" ?nf
-        " | programa=" ?np
-        " | borg=" ?borg
-        " | caidas=" ?caidas
-        " | movilidad=" ?mov
-        " | condiciones=" ?conds crlf))
+            (condiciones ?conds))))
 
-(defrule salud-avisar-edad-fuera-rango
-(declare (salience 45))
-(estado (fase seleccion))
-(perfil-recibido-seleccion (edad ?edad&:(< ?edad 65)))
-(not (incidencia (origen seleccion) (mensaje ?m&:(str-index "65" ?m))))
-=>
-(assert (incidencia
-        (origen seleccion)
-        (gravedad aviso)
-        (mensaje "La edad del perfil es inferior a 65 anos; revisar criterio del dominio."))))
-
-;;; ----------------------------------------------------------------------------------
-;;; 2. Determinar ejercicios adecuados segun forma fisica, enfermedades y limitaciones
-;;; ----------------------------------------------------------------------------------
-(deftemplate ejercicio-evaluado
-(slot ejercicio (type INSTANCE))
-(slot nombre (type SYMBOL))
-(slot estado-adecuacion
-    (type SYMBOL)
-    (allowed-symbols adecuado condicionado no-adecuado))
-(slot motivo (type STRING)))
-
-;;; Regla base: marca como adecuados los ejercicios compatibles con el perfil inicial
-(defrule salud-evaluar-ejercicio-adecuado
-(declare (salience 30))
-(estado (fase seleccion))
-(perfil-recibido-seleccion (nivel-forma ?nf)
-                            (movilidad ?mov))
-?inst <- (object (is-a Ejercicio)
-                (nombre_ejercicio ?nombre)
-                (intensidad ?int)
-                (dificultad ?dif))
-(not (ejercicio-evaluado (nombre ?nombre)))
-
-;; Si es sedentario o bajo, no marcamos como 'adecuado' directo ejercicios de intensidad alta
-(test (not (and (or (eq ?nf sedentario) (eq ?nf bajo))
-                (eq ?int alta))))
-
-;; Si la movilidad es severa, excluimos actividades de alta exigencia/desplazamiento exigente
-(test (not (and (eq ?mov severa)
-                (or (eq ?nombre Caminar_Paso_Ligero)
-                    (eq ?nombre Caminar_Talon_Punta)
-                    (eq ?nombre Apoyo_Unipodal_Asistido)
-                    (eq ?nombre Sentarse_Levantarse_Sin_Manos)
-                    (eq ?nombre Natacion)))))
-=>
-(assert (ejercicio-evaluado
-            (ejercicio ?inst)
-            (nombre ?nombre)
-            (estado-adecuacion adecuado)
-            (motivo (str-cat "Compatible con forma=" ?nf
-                            ", movilidad=" ?mov
-                            ", intensidad=" ?int
-                            ", dificultad=" ?dif)))))
-
-;;; Regla de exclusion por forma fisica baja/sedentaria ante intensidad alta
+;;; ---------------------------------------------------------------------
+;;; 2. Evaluacion inicial de adecuacion (forma y movilidad severa)
+;;; ---------------------------------------------------------------------
 (defrule salud-marcar-no-adecuado-por-forma
-    (declare (salience 32))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (nivel-forma ?nf&:(or (eq ?nf sedentario) (eq ?nf bajo))))
-    ?inst <- (object (is-a Ejercicio)
-                    (nombre_ejercicio ?nombre)
-                    (intensidad alta))
-    (not (ejercicio-evaluado (nombre ?nombre)))
-    =>
-    (assert (ejercicio-evaluado
+  (declare (salience 32))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (nivel-forma ?nf&:(or (eq ?nf sedentario) (eq ?nf bajo))))
+  ?inst <- (object (is-a Ejercicio)
+                   (nombre_ejercicio ?nombre)
+                   (intensidad alta))
+  (not (ejercicio-evaluado (nombre ?nombre)))
+  =>
+  (assert (ejercicio-evaluado
             (ejercicio ?inst)
             (nombre ?nombre)
             (estado-adecuacion no-adecuado)
             (motivo "Intensidad alta no adecuada inicialmente para nivel de forma sedentario o bajo."))))
 
-;;; Regla de exclusion por movilidad severa en ejercicios exigentes de equilibrio/marcha/natacion
 (defrule salud-marcar-no-adecuado-por-movilidad-severa
-    (declare (salience 31))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (movilidad severa))
-    ?inst <- (object (is-a Ejercicio)
-                (nombre_ejercicio ?nombre&:(or (eq ?nombre Caminar_Paso_Ligero)
-                                                (eq ?nombre Caminar_Talon_Punta)
-                                                (eq ?nombre Apoyo_Unipodal_Asistido)
-                                                (eq ?nombre Sentarse_Levantarse_Sin_Manos)
-                                                (eq ?nombre Natacion))))
-    (not (ejercicio-evaluado (nombre ?nombre)))
-    =>
-    (assert (ejercicio-evaluado
+  (declare (salience 31))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (movilidad severa))
+  ?inst <- (object (is-a Ejercicio)
+                   (nombre_ejercicio ?nombre&:(or (eq ?nombre Caminar_Paso_Ligero)
+                                                   (eq ?nombre Caminar_Talon_Punta)
+                                                   (eq ?nombre Apoyo_Unipodal_Asistido)
+                                                   (eq ?nombre Sentarse_Levantarse_Sin_Manos)
+                                                   (eq ?nombre Natacion))))
+  (not (ejercicio-evaluado (nombre ?nombre)))
+  =>
+  (assert (ejercicio-evaluado
             (ejercicio ?inst)
             (nombre ?nombre)
             (estado-adecuacion no-adecuado)
             (motivo "Exigencia de movilidad/equilibrio elevada para movilidad severa."))))
 
-;;; ---------------------------------------------------------------------
-;;; 3. Aplicar las indicaciones y contraindicaciones respaldadas por la ontologia
-;;; ---------------------------------------------------------------------
-(deftemplate respaldo-ontologico-ejercicio
-    (slot nombre (type SYMBOL))
-    (slot indicado-por-condicion (type SYMBOL) (allowed-symbols si no))
-    (slot contraindicado-por-ontologia (type SYMBOL) (allowed-symbols si no))
-    (multislot condiciones-indicadas (type SYMBOL))
-    (multislot condiciones-contraindicadas (type SYMBOL)))
+(defrule salud-evaluar-ejercicio-adecuado
+  (declare (salience 30))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (nivel-forma ?nf)
+                                 (movilidad ?mov))
+  ?inst <- (object (is-a Ejercicio)
+                   (nombre_ejercicio ?nombre)
+                   (intensidad ?int)
+                   (dificultad ?dif))
+  (not (ejercicio-evaluado (nombre ?nombre)))
+  (test (not (and (or (eq ?nf sedentario) (eq ?nf bajo))
+                  (eq ?int alta))))
+  (test (not (and (eq ?mov severa)
+                  (or (eq ?nombre Caminar_Paso_Ligero)
+                      (eq ?nombre Caminar_Talon_Punta)
+                      (eq ?nombre Apoyo_Unipodal_Asistido)
+                      (eq ?nombre Sentarse_Levantarse_Sin_Manos)
+                      (eq ?nombre Natacion)))))
+  =>
+  (assert (ejercicio-evaluado
+            (ejercicio ?inst)
+            (nombre ?nombre)
+            (estado-adecuacion adecuado)
+            (motivo (str-cat "Compatible con forma=" ?nf
+                             ", movilidad=" ?mov
+                             ", intensidad=" ?int
+                             ", dificultad=" ?dif)))))
 
-;;; Regla A: detecta si el ejercicio esta indicado para alguna condicion del perfil
+;;; ---------------------------------------------------------------------
+;;; 3. Indicaciones ontologicas + restricciones/exclusiones en CLIPS
+;;; ---------------------------------------------------------------------
 (defrule salud-aplicar-indicaciones-ontologia
-    (declare (salience 25))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (condiciones $?conds))
-    ?inst <- (object (is-a Ejercicio)
-                    (nombre_ejercicio ?nombre)
-                    (indicado_para $?inds)
-                    (contraindicado_para $?contras))
-    (not (respaldo-ontologico-ejercicio (nombre ?nombre)))
-    =>
-    (bind ?coincidencias-ind (create$))
-    (foreach ?c ?conds
-        (if (member$ ?c ?inds) then
-        (bind ?coincidencias-ind (create$ ?coincidencias-ind ?c))))
-    (bind ?coincidencias-contra (create$))
-    (foreach ?c ?conds
-        (if (member$ ?c ?contras) then
-        (bind ?coincidencias-contra (create$ ?coincidencias-contra ?c))))
-    (bind ?es-ind (if (> (length$ ?coincidencias-ind) 0) then si else no))
-    (bind ?es-contra (if (> (length$ ?coincidencias-contra) 0) then si else no))
-    (assert (respaldo-ontologico-ejercicio
-                (nombre ?nombre)
-                (indicado-por-condicion ?es-ind)
-                (contraindicado-por-ontologia ?es-contra)
-                (condiciones-indicadas ?coincidencias-ind)
-                (condiciones-contraindicadas ?coincidencias-contra))))
+  (declare (salience 25))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (condiciones $?conds))
+  ?inst <- (object (is-a Ejercicio)
+                   (nombre_ejercicio ?nombre)
+                   (indicado_para $?inds))
+  (not (respaldo-ontologico-ejercicio (nombre ?nombre)))
+  =>
+  (bind ?coincidencias (create$))
+  (bind ?inds-names (create$))
+  (foreach ?i ?inds
+    (bind ?inds-names (create$ ?inds-names (instance-name ?i))))
+  (foreach ?c ?conds
+    (bind ?inst-cond (condicion-a-instancia ?c))
+    (if (neq ?inst-cond FALSE) then
+      (if (member$ (instance-name ?inst-cond) ?inds-names) then
+        (bind ?coincidencias (create$ ?coincidencias ?c)))))
+  (bind ?es-ind (if (> (length$ ?coincidencias) 0) then si else no))
+  (assert (respaldo-ontologico-ejercicio
+            (nombre ?nombre)
+            (indicado-por-condicion ?es-ind)
+            (condiciones-indicadas ?coincidencias))))
 
-;;; Regla B: contraindicaciones/exclusiones segun perfil y ejercicio
-(defrule salud-marcar-contraindicado-clips-caidas-exigentes
-    (declare (salience 24))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (historial-caidas si)
-                                (movilidad ?mov))
-    ?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar_Talon_Punta)
-                                                (eq ?nombre Apoyo_Unipodal_Asistido)
-                                                (eq ?nombre Sentarse_Levantarse_Sin_Manos)
-                                                (eq ?nombre Natacion)))
-                            (estado-adecuacion ?est&~no-adecuado))
-    =>
+;;; Comprobar contraindicaciones de la ontologia (si estan informadas)
+(defrule salud-restringir-contraindicado-ontologia
+  (declare (salience 29))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (condiciones $?conds))
+  (object (is-a Ejercicio)
+          (nombre_ejercicio ?nombre)
+          (contraindicado_para $?contras))
+  (test (> (length$ ?contras) 0))
+  ?ev <- (ejercicio-evaluado (nombre ?nombre)
+                              (estado-adecuacion ?est&~no-adecuado))
+  =>
+  (bind ?excluir FALSE)
+  (foreach ?c ?conds
+    (bind ?inst-cond (condicion-a-instancia ?c))
+    (if (and (neq ?inst-cond FALSE)
+             (member$ ?inst-cond ?contras)) then
+      (bind ?excluir TRUE)))
+  (if ?excluir then
     (modify ?ev
-        (estado-adecuacion no-adecuado)
-        (motivo (str-cat "Restriccion por historial de caidas (movilidad=" ?mov ") en ejercicio exigente."))))
+      (estado-adecuacion no-adecuado)
+      (motivo "Contraindicado para una condicion declarada en el perfil."))))
 
 ;;; ---------------------------------------------------------------------
-;;; 4. Gestionar precauciones adicionales justificadas por las fuentes
+;;; CAIDAS - Criterios sencillos para la practica (NO criterios clinicos)
+;;; 0 caidas: no hay restriccion adicional por caidas.
+;;; 1 caida: se permiten ejercicios, con precauciones en los exigentes.
+;;; 2-4 caidas: se excluyen ejercicios con mayor exigencia de equilibrio.
+;;; 5 o mas: solo se mantienen cuatro ejercicios sencillos con silla.
+;;; Estos limites son convenciones academicas, no umbrales clinicos.
 ;;; ---------------------------------------------------------------------
-(deftemplate precaucion-ejercicio
-    (slot nombre (type SYMBOL))
-    (slot tipo-precaucion (type SYMBOL))
-    (slot detalle (type STRING)))
 
-;;; Precaucion por esfuerzo percibido elevado (Borg >= 15) o fatiga
+;;; Entre 2 y 4 caidas: descartar cinco actividades exigentes.
+(defrule salud-restringir-caidas-recurrentes
+  (declare (salience 24))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (historial-caidas ?caidas&:(>= ?caidas 2)))
+  (test (<= ?caidas 4))
+  ?ev <- (ejercicio-evaluado
+           (nombre ?nombre&:(member$ ?nombre
+             (create$ Caminar_Paso_Ligero Caminar_Talon_Punta
+                      Apoyo_Unipodal_Asistido Sentarse_Levantarse_Sin_Manos
+                      Natacion)))
+           (estado-adecuacion ?est&~no-adecuado))
+  =>
+  (modify ?ev
+     (estado-adecuacion no-adecuado)
+     (motivo (str-cat "Excluido por " ?caidas
+                      " caidas: ejercicio de equilibrio/desplazamiento exigente."))))
+
+;;; Cinco o mas caidas: conservar solo ejercicios sencillos realizables
+;;; sentado y con silla estable, segun el catalogo actual.
+;;; La lista cerrada evita aceptar automaticamente futuros ejercicios.
+(defrule salud-restringir-caidas-muy-frecuentes
+  (declare (salience 24))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (historial-caidas ?caidas&:(>= ?caidas 5)))
+  ?ev <- (ejercicio-evaluado
+            (nombre ?nombre)
+            (estado-adecuacion ?est&~no-adecuado))
+  (test (not (member$ ?nombre
+    (create$ Movilidad_Tobillos Extension_Rodilla
+             Estiramiento_Isquiotibiales Estiramiento_Tobillos))))
+  =>
+  (modify ?ev
+    (estado-adecuacion no-adecuado)
+    (motivo (str-cat "Excluido por " ?caidas
+                     " caidas: solo se conservan ejercicios sencillos con silla."))))
+
+;;; ---------------------------------------------------------------------
+;;; 4. Precauciones justificadas por las fuentes
+;;; ---------------------------------------------------------------------
 (defrule salud-precaucion-borg-elevado
-    (declare (salience 20))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (borg ?borg&:(>= ?borg 15)))
-    ?ev <- (ejercicio-evaluado (nombre ?nombre)
-                                (estado-adecuacion adecuado))
-    (not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion esfuerzo-borg)))
-    =>
-    (assert (precaucion-ejercicio
-                (nombre ?nombre)
-                (tipo-precaucion esfuerzo-borg)
-                (detalle (str-cat "Esfuerzo percibido elevado (Borg=" ?borg
-                            "): controlar fatiga y ajustar ritmo/intensidad."))))
-    (modify ?ev
-            (estado-adecuacion condicionado)
-            (motivo (str-cat "Condicionado por Borg=" ?borg " (evitar fatiga excesiva)."))))
+  (declare (salience 20))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (borg ?borg&:(>= ?borg 15)))
+  ?ev <- (ejercicio-evaluado (nombre ?nombre)
+                             (estado-adecuacion ?est&~no-adecuado))
+  (not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion esfuerzo-borg)))
+  =>
+  (assert (precaucion-ejercicio
+            (nombre ?nombre)
+            (tipo-precaucion esfuerzo-borg)
+            (detalle (str-cat "Esfuerzo percibido elevado (Borg=" ?borg
+                              "): controlar fatiga y ajustar ritmo/intensidad."))))
+  (modify ?ev
+          (estado-adecuacion condicionado)
+          (motivo (str-cat "Condicionado por Borg=" ?borg " (evitar fatiga excesiva)."))))
 
-;;; Precaucion por historial de caidas o movilidad reducida en ejercicios de equilibrio/desplazamiento
+;;; Con 5 o mas caidas, incluso los cuatro ejercicios conservadores
+;;; requieren precaucion. No se etiquetan como totalmente adecuados.
+(defrule salud-precaucion-caidas-muy-frecuentes
+  (declare (salience 21))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (historial-caidas ?caidas&:(>= ?caidas 5)))
+  ?ev <- (ejercicio-evaluado (nombre ?nombre)
+                             (estado-adecuacion adecuado))
+  (not (precaucion-ejercicio
+          (nombre ?nombre) (tipo-precaucion caidas-muy-frecuentes)))
+  =>
+  (assert (precaucion-ejercicio
+      (nombre ?nombre)
+      (tipo-precaucion caidas-muy-frecuentes)
+      (detalle (str-cat ?caidas
+         " caidas en 12 meses: ejercicio conservador con silla estable; "
+         "recomendable valoracion profesional antes de realizarlo."))))
+  (modify ?ev
+    (estado-adecuacion condicionado)
+    (motivo "Ejercicio sencillo condicionado por caidas muy frecuentes.")))
+
 (defrule salud-precaucion-caidas-y-movilidad
-(declare (salience 20))
-(estado (fase seleccion))
-(perfil-recibido-seleccion (historial-caidas ?caidas)
-                                (movilidad ?mov))
-(test (or (eq ?caidas si) (eq ?mov reducida)))
-?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar)
-                                                (eq ?nombre Caminar_Paso_Ligero)
-                                                (eq ?nombre Caminar_Talon_Punta)
-                                                (eq ?nombre Apoyo_Unipodal_Asistido)
-                                                (eq ?nombre Elevacion_Lateral_Pierna)
-                                                (eq ?nombre Elevacion_Talones)
-                                                (eq ?nombre Sentarse_Levantarse)
-                                                (eq ?nombre Sentarse_Levantarse_Sin_Manos)))
-                            (estado-adecuacion adecuado))
-(not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion caidas-movilidad)))
-=>
-(assert (precaucion-ejercicio
+  (declare (salience 20))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (historial-caidas ?caidas)
+                                 (movilidad ?mov))
+  (test (or (> ?caidas 0) (neq ?mov normal)))
+  ?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar)
+                                                  (eq ?nombre Caminar_Paso_Ligero)
+                                                  (eq ?nombre Caminar_Talon_Punta)
+                                                  (eq ?nombre Apoyo_Unipodal_Asistido)
+                                                  (eq ?nombre Sentarse_Levantarse_Sin_Manos)
+                                                  (eq ?nombre Natacion)
+                                                  (eq ?nombre Elevacion_Lateral_Pierna)
+                                                  (eq ?nombre Elevacion_Talones)
+                                                  (eq ?nombre Sentarse_Levantarse)))
+                             (estado-adecuacion ?est&~no-adecuado))
+  (not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion caidas-movilidad)))
+  =>
+  (assert (precaucion-ejercicio
             (nombre ?nombre)
             (tipo-precaucion caidas-movilidad)
             (detalle (str-cat "Precaucion por caidas=" ?caidas
-                            " / movilidad=" ?mov
-                            ": entorno despejado, apoyo seguro y evitar giros bruscos."))))
-(modify ?ev
-        (estado-adecuacion condicionado)
-        (motivo (str-cat "Condicionado por caidas=" ?caidas
-                        " / movilidad=" ?mov "."))))
+                              " / movilidad=" ?mov
+                              ": entorno despejado, apoyo seguro y evitar giros bruscos."))))
+  (modify ?ev
+          (estado-adecuacion condicionado)
+          (motivo (str-cat "Condicionado por caidas=" ?caidas
+                           " / movilidad=" ?mov "."))))
 
-;;; Aviso general de seguridad para el perfil cuando hay caidas o Borg alto
 (defrule salud-aviso-seguridad-perfil
-    (declare (salience 19))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (borg ?borg)
-                                (historial-caidas ?caidas)
-                                (movilidad ?mov))
-    (test (or (>= ?borg 15) (eq ?caidas si) (eq ?mov severa)))
-    (not (incidencia (origen seleccion) (mensaje ?m&:(str-index "Precaucion de seguridad" ?m))))
-    =>
-    (assert (incidencia
-                (origen seleccion)
-                (gravedad aviso)
-                (mensaje (str-cat "Precaucion de seguridad: borg=" ?borg
-                                ", historial-caidas=" ?caidas
-                                ", movilidad=" ?mov
-                                ". Evitar fatiga y dolor, comprobar apoyo/entorno y revisar medicacion/sintomas.")))))
+  (declare (salience 19))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (borg ?borg)
+                                 (historial-caidas ?caidas)
+                                 (movilidad ?mov))
+  (test (or (>= ?borg 15) (> ?caidas 0) (eq ?mov severa)))
+  (not (incidencia (origen seleccion) (mensaje ?m&:(str-index "Precaucion de seguridad" ?m))))
+  =>
+  (assert (incidencia
+            (origen seleccion)
+            (gravedad aviso)
+            (mensaje (str-cat "Precaucion de seguridad: borg=" ?borg
+                              ", historial-caidas=" ?caidas
+                              ", movilidad=" ?mov
+                              ". Evitar fatiga y dolor, comprobar apoyo/entorno y revisar medicacion/sintomas.")))))
+
+;;; Aviso escalonado cuando hay 2 o mas caidas.
+;;; No se hacen preguntas adicionales ni se crean nuevos estados.
+(defrule salud-aviso-caidas-recurrentes
+  (declare (salience 19))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (historial-caidas ?caidas&:(>= ?caidas 2)))
+  (not (incidencia (origen seleccion)
+      (mensaje ?m&:(str-index "Aviso por caidas recurrentes:" ?m))))
+  =>
+  (bind ?detalle
+    (if (>= ?caidas 5) then
+      "5 o mas caidas: solo ejercicios conservadores con silla; aconsejable valoracion profesional antes de realizarlos."
+    else
+      "2 a 4 caidas: se excluyen ejercicios exigentes de equilibrio y desplazamiento."))
+  (assert (incidencia
+     (origen seleccion)
+     (gravedad aviso)
+     (mensaje (str-cat "Aviso por caidas recurrentes: "
+                        ?caidas " caidas. " ?detalle))))
+  (printout t "[SALUD] AVISO: " ?detalle crlf))
 
 ;;; ---------------------------------------------------------------------
-;;; 5. Priorizar los ejercicios que contribuyen a los objetivos seleccionados
-;;;    (evaluacion cualitativa por reglas, sin puntuacion numerica)
+;;; 5. Priorizacion cualitativa (sin puntuaciones numericas)
 ;;; ---------------------------------------------------------------------
-(deftemplate ejercicio-priorizado
-    (slot ejercicio (type INSTANCE))
-    (slot nombre (type SYMBOL))
-    (slot estado-adecuacion (type SYMBOL))
-    (slot alineacion-objetivo
-        (type SYMBOL)
-        (allowed-symbols objetivo-prioritario objetivo-secundario))
-    (slot respaldo-condicion
-        (type SYMBOL)
-        (allowed-symbols indicado-por-condicion sin-indicacion-especifica))
-    (slot nivel-cautela
-        (type SYMBOL)
-        (allowed-symbols sin-precaucion con-precaucion))
-    (slot categoria-preferencia
-        (type SYMBOL)
-        (allowed-symbols preferente condicionado-o-secundario respaldo))
-    (multislot objetivos-cubiertos (type SYMBOL))
-    (slot duracion-adaptada (type STRING))
-    (slot intensidad-adaptada (type SYMBOL))
-    (slot pauta-adaptacion (type STRING)))
-
-;;; 5a. Clasificar cualitativamente cada ejercicio no descartado
 (defrule salud-priorizar-ejercicios-objetivos
-    (declare (salience 15))
-    (estado (fase seleccion))
-    ?ev <- (ejercicio-evaluado (ejercicio ?inst)
-                            (nombre ?nombre)
-                            (estado-adecuacion ?est&~no-adecuado))
-    (object (NAME ?inst)
-        (trabaja_objetivo $?objs)
-        (intensidad ?int-base)
-        (duracion_recomendada ?dur-base))
-    (not (ejercicio-priorizado (nombre ?nombre)))
-    =>
-    ;; Recoger nombres de objetivos cubiertos por el ejercicio
-    (bind ?objs-ej (create$))
-    (do-for-all-instances ((?obj-inst Objetivo_Ejercicio))
-        TRUE
-        (if (member$ ?obj-inst ?objs) then
-            (bind ?objs-ej (create$ ?objs-ej ?obj-inst:nombre_objetivo))))
-
-;; Comprobar si alguno de los objetivos del ejercicio es prioritario para el usuario
-(bind ?cubre-prioritario FALSE)
-(do-for-all-facts ((?op objetivo-prioritario))
+  (declare (salience 15))
+  (estado (fase seleccion))
+  ?ev <- (ejercicio-evaluado (ejercicio ?inst)
+                             (nombre ?nombre)
+                             (estado-adecuacion ?est&~no-adecuado))
+  (object (is-a Ejercicio)
+          (nombre_ejercicio ?nombre)
+          (trabaja_objetivo $?objs)
+          (intensidad ?int-base)
+          (duracion_recomendada ?dur-base))
+  (not (ejercicio-priorizado (nombre ?nombre)))
+  =>
+  (bind ?objs-ej (create$))
+  (bind ?objs-names (create$))
+  (foreach ?o ?objs
+    (bind ?objs-names (create$ ?objs-names (instance-name ?o))))
+  (do-for-all-instances ((?obj-inst Objetivo_Ejercicio))
     TRUE
-    (if (member$ ?op:objetivo ?objs-ej) then
-        (bind ?cubre-prioritario TRUE)))
+    (if (member$ (instance-name ?obj-inst) ?objs-names) then
+      (bind ?objs-ej (create$ ?objs-ej ?obj-inst:nombre_objetivo))))
 
-    (bind ?alineacion (if ?cubre-prioritario
-                        then objetivo-prioritario
-                        else objetivo-secundario))
+  (bind ?cubre-prioritario FALSE)
+  (do-for-all-facts ((?op objetivo-prioritario))
+    (>= ?op:prioridad 2)
+    (if (member$ ?op:nombre ?objs-ej) then
+      (bind ?cubre-prioritario TRUE)))
 
-;; Comprobar si tiene indicacion respaldada por condicion del usuario
-(bind ?tiene-ind FALSE)
-(do-for-all-facts ((?ro respaldo-ontologico-ejercicio))
+  (bind ?alineacion (if ?cubre-prioritario
+                       then objetivo-prioritario
+                       else objetivo-secundario))
+
+  (bind ?tiene-ind FALSE)
+  (do-for-all-facts ((?ro respaldo-ontologico-ejercicio))
     (eq ?ro:nombre ?nombre)
     (if (eq ?ro:indicado-por-condicion si) then
-        (bind ?tiene-ind TRUE)))
+      (bind ?tiene-ind TRUE)))
 
-(bind ?respaldo (if ?tiene-ind
-                    then indicado-por-condicion
-                    else sin-indicacion-especifica))
+  (bind ?respaldo (if ?tiene-ind
+                      then indicado-por-condicion
+                      else sin-indicacion-especifica))
 
-;; Comprobar si tiene precauciones activas
-(bind ?tiene-prec FALSE)
-(do-for-all-facts ((?pr precaucion-ejercicio))
+  (bind ?tiene-prec FALSE)
+  (do-for-all-facts ((?pr precaucion-ejercicio))
     (eq ?pr:nombre ?nombre)
     (bind ?tiene-prec TRUE))
 
-(bind ?cautela (if ?tiene-prec
-                then con-precaucion
-                else sin-precaucion))
+  (bind ?cautela (if ?tiene-prec
+                    then con-precaucion
+                    else sin-precaucion))
 
-;; Categoria cualitativa de preferencia
-(bind ?categoria
+  (bind ?categoria
     (if (and (eq ?est adecuado)
-            (eq ?alineacion objetivo-prioritario)
-            (eq ?cautela sin-precaucion))
-    then preferente
-    else (if (or (and (eq ?alineacion objetivo-prioritario)
+             (eq ?alineacion objetivo-prioritario)
+             (eq ?cautela sin-precaucion))
+      then preferente
+      else (if (or (and (eq ?alineacion objetivo-prioritario)
                         (eq ?cautela con-precaucion))
-                    (and (eq ?est adecuado)
+                   (and (eq ?est adecuado)
                         (eq ?cautela sin-precaucion)))
-            then condicionado-o-secundario
-            else respaldo)))
+             then condicionado-o-secundario
+             else respaldo)))
 
-(assert (ejercicio-priorizado
-        (ejercicio ?inst)
-        (nombre ?nombre)
-        (estado-adecuacion ?est)
-        (alineacion-objetivo ?alineacion)
-        (respaldo-condicion ?respaldo)
-        (nivel-cautela ?cautela)
-        (categoria-preferencia ?categoria)
-        (objetivos-cubiertos ?objs-ej)
-        (duracion-adaptada ?dur-base)
-        (intensidad-adaptada ?int-base)
-        (pauta-adaptacion "Pauta base inicial."))))
+  (assert (ejercicio-priorizado
+            (ejercicio ?inst)
+            (nombre ?nombre)
+            (estado-adecuacion ?est)
+            (alineacion-objetivo ?alineacion)
+            (respaldo-condicion ?respaldo)
+            (nivel-cautela ?cautela)
+            (categoria-preferencia ?categoria)
+            (objetivos-cubiertos ?objs-ej)
+            (duracion-adaptada (integer ?dur-base))
+            (intensidad-adaptada ?int-base)
+            (pauta-adaptacion "Pauta base inicial."))))
 
-;;;---------------------------------------------------------
-;;; 6. Adaptar intensidad y duracion al perfil de la persona
-;;;---------------------------------------------------------
-;;; 6a. Adaptar intensidad y duracion ante forma sedentaria/baja o esfuerzo (Borg) elevado
+;;; ---------------------------------------------------------------------
+;;; 6. Adaptacion de intensidad y duracion (duracion en INTEGER)
+;;; ---------------------------------------------------------------------
 (defrule salud-adaptar-forma-baja-o-borg-alto
-    (declare (salience 10))
-    (estado (fase seleccion))
-    (perfil-recibido-seleccion (nivel-forma ?nf)
-                                (borg ?borg))
-    (test (or (eq ?nf sedentario) (eq ?nf bajo) (>= ?borg 15)))
-    ?ep <- (ejercicio-priorizado (nombre ?nombre)
-                                (intensidad-adaptada ?int-act)
-                                (pauta-adaptacion ?pauta-act))
-    (test (not (str-index "progresion gradual" ?pauta-act)))
-    =>
-    (bind ?nueva-int (if (or (eq ?nf sedentario) (>= ?borg 15))
-                    then baja
-                    else ?int-act))
-    (bind ?nueva-dur (if (or (eq ?nf sedentario) (>= ?borg 15))
-                    then "duracion reducida / fraccionada (5-10min)"
-                    else "duracion moderada prudente (10-15min)"))
-    (bind ?nueva-pauta (str-cat ?pauta-act
-                            " Aplicar progresion gradual y control de esfuerzo (borg="
-                            ?borg ", forma=" ?nf "), evitando fatiga o dolor."))
-    (modify ?ep
-        (intensidad-adaptada ?nueva-int)
-        (duracion-adaptada ?nueva-dur)
-        (pauta-adaptacion ?nueva-pauta)))
+  (declare (salience 10))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (nivel-forma ?nf)
+                                 (borg ?borg))
+  (test (or (eq ?nf sedentario) (eq ?nf bajo) (>= ?borg 15)))
+  ?ep <- (ejercicio-priorizado (nombre ?nombre)
+                               (duracion-adaptada ?dur-act)
+                               (intensidad-adaptada ?int-act)
+                               (pauta-adaptacion ?pauta-act))
+  (test (not (str-index "progresion gradual" ?pauta-act)))
+  =>
+  (bind ?nueva-int (if (or (eq ?nf sedentario) (>= ?borg 15))
+                     then baja
+                     else ?int-act))
+  (bind ?nueva-dur (if (or (eq ?nf sedentario) (>= ?borg 15))
+                      then (min ?dur-act 10)
+                      else (min ?dur-act 15)))
+  (bind ?nueva-pauta (str-cat ?pauta-act
+                              " Aplicar progresion gradual y control de esfuerzo (borg="
+                              ?borg ", forma=" ?nf "), evitando fatiga o dolor."))
+  (modify ?ep
+          (intensidad-adaptada ?nueva-int)
+          (duracion-adaptada (integer ?nueva-dur))
+          (pauta-adaptacion ?nueva-pauta)))
 
-;;; 6b. Anadir pauta de precaución si el ejercicio tiene precauciones activas
 (defrule salud-adaptar-pauta-por-precaucion
   (declare (salience 9))
   (estado (fase seleccion))
@@ -411,20 +474,86 @@
                                      " Requiere precaucion activa:"
                                      ?detalles))))
 
-;;; 6c. Mantener ritmo moderado controlado en forma media/alta con Borg moderado (<15)
 (defrule salud-adaptar-forma-media-alta
   (declare (salience 8))
   (estado (fase seleccion))
   (perfil-recibido-seleccion (nivel-forma ?nf&:(or (eq ?nf medio) (eq ?nf alto)))
-                                 (borg ?borg&:(< ?borg 15)))
+                                 (borg ?borg))
+  (test (and (>= ?borg 0) (< ?borg 15)))
   ?ep <- (ejercicio-priorizado (nombre ?nombre)
                                (estado-adecuacion adecuado)
-                               (duracion-adaptada ?dur-base)
                                (pauta-adaptacion ?pauta-act))
   (test (not (str-index "ritmo moderado" ?pauta-act)))
   =>
   (modify ?ep
-          (duracion-adaptada ?dur-base)
           (pauta-adaptacion (str-cat ?pauta-act
                                      " Mantener ritmo moderado y progresion controlada (borg="
                                      ?borg ", forma=" ?nf ")."))))
+
+ ;;; ---------------------------------------------------------------------
+;;; 7. Generacion de candidatos usando la plantilla de comun.clp
+;;; ---------------------------------------------------------------------
+;;; En la ontologia actual, calentamiento = Ejercicio_Calentamiento,
+;;; vuelta_calma = Ejercicio_Flexibilidad, resto = principal.
+;;; Esta distribucion de fases debe acordarse con planificacion.clp.
+(defrule salud-generar-candidato
+  (declare (salience 5))
+  (estado (fase seleccion))
+  (ejercicio-priorizado
+    (ejercicio ?inst)
+    (nombre ?nombre)
+    (estado-adecuacion ?est&~no-adecuado)
+    (objetivos-cubiertos $?objs)
+    (duracion-adaptada ?dur)
+    (intensidad-adaptada ?int))
+  (test (> (length$ ?objs) 0))
+  (not (ejercicio-candidato (nombre ?nombre)))
+  =>
+  ; Cada ejercicio de la ontologia actual trabaja un objetivo.
+  (bind ?objetivo (nth$ 1 ?objs))
+  (bind ?prio 1)
+  (do-for-all-facts ((?op objetivo-prioritario))
+    (eq ?op:nombre ?objetivo)
+    (bind ?prio ?op:prioridad))
+
+  (bind ?clase (class ?inst))
+  (bind ?fase
+    (if (eq ?clase Ejercicio_Calentamiento) then
+      calentamiento
+    else
+      (if (eq ?clase Ejercicio_Flexibilidad) then
+        vuelta_calma
+      else
+        principal)))
+
+  (assert (ejercicio-candidato
+    (nombre ?nombre)
+    (objetivo ?objetivo)
+    (fase ?fase)
+    (duracion ?dur)
+    (intensidad ?int)
+    (repeticiones 0)
+    (prioridad ?prio))))
+
+;;; ---------------------------------------------------------------------
+;;; 8. Finalizar la fase solo cuando existan candidatos
+;;; ---------------------------------------------------------------------
+(defrule salud-finalizar-seleccion-con-candidatos
+  (declare (salience -10))
+  ?st <- (estado (fase seleccion))
+  (exists (ejercicio-candidato))
+  =>
+  (modify ?st (fase planificacion))
+  (printout t "[SALUD] Seleccion finalizada. Pasando a planificacion." crlf))
+
+(defrule salud-finalizar-seleccion-sin-candidatos
+  (declare (salience -10))
+  (estado (fase seleccion))
+  (not (ejercicio-candidato))
+  (not (incidencia (origen seleccion)
+                  (mensaje ?m&:(str-index "Sin ejercicios candidatos" ?m))))
+  =>
+  (assert (incidencia
+    (origen seleccion)
+    (gravedad error)
+    (mensaje "Sin ejercicios candidatos validos tras la evaluacion y seguridad; no se avanza a planificacion."))))
