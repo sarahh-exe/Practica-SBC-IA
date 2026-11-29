@@ -172,17 +172,259 @@
                 (condiciones-indicadas ?coincidencias-ind)
                 (condiciones-contraindicadas ?coincidencias-contra))))
 
-;;; Regla B: si hay contraindicacion respaldada en la ontologia para una condicion del usuario,
-;;; pasa el ejercicio evaluado a 'no-adecuado'
-(defrule salud-marcar-contraindicado-ontologia
+;;; Regla B: contraindicaciones/exclusiones segun perfil y ejercicio
+(defrule salud-marcar-contraindicado-clips-caidas-exigentes
     (declare (salience 24))
     (estado (fase seleccion))
-    (respaldo-ontologico-ejercicio (nombre ?nombre)
-                                (contraindicado-por-ontologia si)
-                                (condiciones-contraindicadas $?c-contra))
-    ?ev <- (ejercicio-evaluado (nombre ?nombre)
+    (perfil-recibido-seleccion (historial-caidas si)
+                                (movilidad ?mov))
+    ?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar_Talon_Punta)
+                                                (eq ?nombre Apoyo_Unipodal_Asistido)
+                                                (eq ?nombre Sentarse_Levantarse_Sin_Manos)
+                                                (eq ?nombre Natacion)))
                             (estado-adecuacion ?est&~no-adecuado))
     =>
-    (modify ?ev        
+    (modify ?ev
         (estado-adecuacion no-adecuado)
-        (motivo (str-cat "Contraindicado por ontologia para: " ?c-contra))))
+        (motivo (str-cat "Restriccion por historial de caidas (movilidad=" ?mov ") en ejercicio exigente."))))
+
+;;; ---------------------------------------------------------------------
+;;; 4. Gestionar precauciones adicionales justificadas por las fuentes
+;;; ---------------------------------------------------------------------
+(deftemplate precaucion-ejercicio
+    (slot nombre (type SYMBOL))
+    (slot tipo-precaucion (type SYMBOL))
+    (slot detalle (type STRING)))
+
+;;; Precaucion por esfuerzo percibido elevado (Borg >= 15) o fatiga
+(defrule salud-precaucion-borg-elevado
+    (declare (salience 20))
+    (estado (fase seleccion))
+    (perfil-recibido-seleccion (borg ?borg&:(>= ?borg 15)))
+    ?ev <- (ejercicio-evaluado (nombre ?nombre)
+                                (estado-adecuacion adecuado))
+    (not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion esfuerzo-borg)))
+    =>
+    (assert (precaucion-ejercicio
+                (nombre ?nombre)
+                (tipo-precaucion esfuerzo-borg)
+                (detalle (str-cat "Esfuerzo percibido elevado (Borg=" ?borg
+                            "): controlar fatiga y ajustar ritmo/intensidad."))))
+    (modify ?ev
+            (estado-adecuacion condicionado)
+            (motivo (str-cat "Condicionado por Borg=" ?borg " (evitar fatiga excesiva)."))))
+
+;;; Precaucion por historial de caidas o movilidad reducida en ejercicios de equilibrio/desplazamiento
+(defrule salud-precaucion-caidas-y-movilidad
+(declare (salience 20))
+(estado (fase seleccion))
+(perfil-recibido-seleccion (historial-caidas ?caidas)
+                                (movilidad ?mov))
+(test (or (eq ?caidas si) (eq ?mov reducida)))
+?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar)
+                                                (eq ?nombre Caminar_Paso_Ligero)
+                                                (eq ?nombre Caminar_Talon_Punta)
+                                                (eq ?nombre Apoyo_Unipodal_Asistido)
+                                                (eq ?nombre Elevacion_Lateral_Pierna)
+                                                (eq ?nombre Elevacion_Talones)
+                                                (eq ?nombre Sentarse_Levantarse)
+                                                (eq ?nombre Sentarse_Levantarse_Sin_Manos)))
+                            (estado-adecuacion adecuado))
+(not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion caidas-movilidad)))
+=>
+(assert (precaucion-ejercicio
+            (nombre ?nombre)
+            (tipo-precaucion caidas-movilidad)
+            (detalle (str-cat "Precaucion por caidas=" ?caidas
+                            " / movilidad=" ?mov
+                            ": entorno despejado, apoyo seguro y evitar giros bruscos."))))
+(modify ?ev
+        (estado-adecuacion condicionado)
+        (motivo (str-cat "Condicionado por caidas=" ?caidas
+                        " / movilidad=" ?mov "."))))
+
+;;; Aviso general de seguridad para el perfil cuando hay caidas o Borg alto
+(defrule salud-aviso-seguridad-perfil
+    (declare (salience 19))
+    (estado (fase seleccion))
+    (perfil-recibido-seleccion (borg ?borg)
+                                (historial-caidas ?caidas)
+                                (movilidad ?mov))
+    (test (or (>= ?borg 15) (eq ?caidas si) (eq ?mov severa)))
+    (not (incidencia (origen seleccion) (mensaje ?m&:(str-index "Precaucion de seguridad" ?m))))
+    =>
+    (assert (incidencia
+                (origen seleccion)
+                (gravedad aviso)
+                (mensaje (str-cat "Precaucion de seguridad: borg=" ?borg
+                                ", historial-caidas=" ?caidas
+                                ", movilidad=" ?mov
+                                ". Evitar fatiga y dolor, comprobar apoyo/entorno y revisar medicacion/sintomas.")))))
+
+;;; ---------------------------------------------------------------------
+;;; 5. Priorizar los ejercicios que contribuyen a los objetivos seleccionados
+;;;    (evaluacion cualitativa por reglas, sin puntuacion numerica)
+;;; ---------------------------------------------------------------------
+(deftemplate ejercicio-priorizado
+    (slot ejercicio (type INSTANCE))
+    (slot nombre (type SYMBOL))
+    (slot estado-adecuacion (type SYMBOL))
+    (slot alineacion-objetivo
+        (type SYMBOL)
+        (allowed-symbols objetivo-prioritario objetivo-secundario))
+    (slot respaldo-condicion
+        (type SYMBOL)
+        (allowed-symbols indicado-por-condicion sin-indicacion-especifica))
+    (slot nivel-cautela
+        (type SYMBOL)
+        (allowed-symbols sin-precaucion con-precaucion))
+    (slot categoria-preferencia
+        (type SYMBOL)
+        (allowed-symbols preferente condicionado-o-secundario respaldo))
+    (multislot objetivos-cubiertos (type SYMBOL))
+    (slot duracion-adaptada (type STRING))
+    (slot intensidad-adaptada (type SYMBOL))
+    (slot pauta-adaptacion (type STRING)))
+
+;;; 5a. Clasificar cualitativamente cada ejercicio no descartado
+(defrule salud-priorizar-ejercicios-objetivos
+    (declare (salience 15))
+    (estado (fase seleccion))
+    ?ev <- (ejercicio-evaluado (ejercicio ?inst)
+                            (nombre ?nombre)
+                            (estado-adecuacion ?est&~no-adecuado))
+    (object (NAME ?inst)
+        (trabaja_objetivo $?objs)
+        (intensidad ?int-base)
+        (duracion_recomendada ?dur-base))
+    (not (ejercicio-priorizado (nombre ?nombre)))
+    =>
+    ;; Recoger nombres de objetivos cubiertos por el ejercicio
+    (bind ?objs-ej (create$))
+    (do-for-all-instances ((?obj-inst Objetivo_Ejercicio))
+        TRUE
+        (if (member$ ?obj-inst ?objs) then
+            (bind ?objs-ej (create$ ?objs-ej ?obj-inst:nombre_objetivo))))
+
+;; Comprobar si alguno de los objetivos del ejercicio es prioritario para el usuario
+(bind ?cubre-prioritario FALSE)
+(do-for-all-facts ((?op objetivo-prioritario))
+    TRUE
+    (if (member$ ?op:objetivo ?objs-ej) then
+        (bind ?cubre-prioritario TRUE)))
+
+    (bind ?alineacion (if ?cubre-prioritario
+                        then objetivo-prioritario
+                        else objetivo-secundario))
+
+;; Comprobar si tiene indicacion respaldada por condicion del usuario
+(bind ?tiene-ind FALSE)
+(do-for-all-facts ((?ro respaldo-ontologico-ejercicio))
+    (eq ?ro:nombre ?nombre)
+    (if (eq ?ro:indicado-por-condicion si) then
+        (bind ?tiene-ind TRUE)))
+
+(bind ?respaldo (if ?tiene-ind
+                    then indicado-por-condicion
+                    else sin-indicacion-especifica))
+
+;; Comprobar si tiene precauciones activas
+(bind ?tiene-prec FALSE)
+(do-for-all-facts ((?pr precaucion-ejercicio))
+    (eq ?pr:nombre ?nombre)
+    (bind ?tiene-prec TRUE))
+
+(bind ?cautela (if ?tiene-prec
+                then con-precaucion
+                else sin-precaucion))
+
+;; Categoria cualitativa de preferencia
+(bind ?categoria
+    (if (and (eq ?est adecuado)
+            (eq ?alineacion objetivo-prioritario)
+            (eq ?cautela sin-precaucion))
+    then preferente
+    else (if (or (and (eq ?alineacion objetivo-prioritario)
+                        (eq ?cautela con-precaucion))
+                    (and (eq ?est adecuado)
+                        (eq ?cautela sin-precaucion)))
+            then condicionado-o-secundario
+            else respaldo)))
+
+(assert (ejercicio-priorizado
+        (ejercicio ?inst)
+        (nombre ?nombre)
+        (estado-adecuacion ?est)
+        (alineacion-objetivo ?alineacion)
+        (respaldo-condicion ?respaldo)
+        (nivel-cautela ?cautela)
+        (categoria-preferencia ?categoria)
+        (objetivos-cubiertos ?objs-ej)
+        (duracion-adaptada ?dur-base)
+        (intensidad-adaptada ?int-base)
+        (pauta-adaptacion "Pauta base inicial."))))
+
+;;;---------------------------------------------------------
+;;; 6. Adaptar intensidad y duracion al perfil de la persona
+;;;---------------------------------------------------------
+;;; 6a. Adaptar intensidad y duracion ante forma sedentaria/baja o esfuerzo (Borg) elevado
+(defrule salud-adaptar-forma-baja-o-borg-alto
+    (declare (salience 10))
+    (estado (fase seleccion))
+    (perfil-recibido-seleccion (nivel-forma ?nf)
+                                (borg ?borg))
+    (test (or (eq ?nf sedentario) (eq ?nf bajo) (>= ?borg 15)))
+    ?ep <- (ejercicio-priorizado (nombre ?nombre)
+                                (intensidad-adaptada ?int-act)
+                                (pauta-adaptacion ?pauta-act))
+    (test (not (str-index "progresion gradual" ?pauta-act)))
+    =>
+    (bind ?nueva-int (if (or (eq ?nf sedentario) (>= ?borg 15))
+                    then baja
+                    else ?int-act))
+    (bind ?nueva-dur (if (or (eq ?nf sedentario) (>= ?borg 15))
+                    then "duracion reducida / fraccionada (5-10min)"
+                    else "duracion moderada prudente (10-15min)"))
+    (bind ?nueva-pauta (str-cat ?pauta-act
+                            " Aplicar progresion gradual y control de esfuerzo (borg="
+                            ?borg ", forma=" ?nf "), evitando fatiga o dolor."))
+    (modify ?ep
+        (intensidad-adaptada ?nueva-int)
+        (duracion-adaptada ?nueva-dur)
+        (pauta-adaptacion ?nueva-pauta)))
+
+;;; 6b. Anadir pauta de precaución si el ejercicio tiene precauciones activas
+(defrule salud-adaptar-pauta-por-precaucion
+  (declare (salience 9))
+  (estado (fase seleccion))
+  ?ep <- (ejercicio-priorizado (nombre ?nombre)
+                               (nivel-cautela con-precaucion)
+                               (pauta-adaptacion ?pauta-act))
+  (test (not (str-index "precaucion activa" ?pauta-act)))
+  =>
+  (bind ?detalles "")
+  (do-for-all-facts ((?pr precaucion-ejercicio))
+    (eq ?pr:nombre ?nombre)
+    (bind ?detalles (str-cat ?detalles " [" ?pr:detalle "]")))
+  (modify ?ep
+          (pauta-adaptacion (str-cat ?pauta-act
+                                     " Requiere precaucion activa:"
+                                     ?detalles))))
+
+;;; 6c. Mantener ritmo moderado controlado en forma media/alta con Borg moderado (<15)
+(defrule salud-adaptar-forma-media-alta
+  (declare (salience 8))
+  (estado (fase seleccion))
+  (perfil-recibido-seleccion (nivel-forma ?nf&:(or (eq ?nf medio) (eq ?nf alto)))
+                                 (borg ?borg&:(< ?borg 15)))
+  ?ep <- (ejercicio-priorizado (nombre ?nombre)
+                               (estado-adecuacion adecuado)
+                               (duracion-adaptada ?dur-base)
+                               (pauta-adaptacion ?pauta-act))
+  (test (not (str-index "ritmo moderado" ?pauta-act)))
+  =>
+  (modify ?ep
+          (duracion-adaptada ?dur-base)
+          (pauta-adaptacion (str-cat ?pauta-act
+                                     " Mantener ritmo moderado y progresion controlada (borg="
+                                     ?borg ", forma=" ?nf ")."))))
