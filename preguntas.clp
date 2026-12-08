@@ -53,18 +53,6 @@
    ?edad)
 
 
-(deffunction preguntar-sexo ()
-   (printout t crlf "● Indique su sexo (hombre/mujer): ")
-   (bind ?respuesta (read))
-   (while (neq ?respuesta EOF) do
-      (if (symbolp ?respuesta) then
-         (bind ?respuesta (lowcase ?respuesta))
-         (if (member$ ?respuesta (create$ hombre mujer)) then
-            (return ?respuesta)))
-      (printout t "Opción no válida. Escriba hombre o mujer: ")
-      (bind ?respuesta (read)))
-   EOF)
-
 
 (deffunction preguntar-nivel-forma ()
 
@@ -194,7 +182,7 @@
 ; Crear Perfil
 ; =============================================
 
-(deffunction crear-perfil (?edad ?sexo)
+(deffunction crear-perfil (?edad)
 
    ; 1. Recoger las respuestas
    (bind ?forma (preguntar-nivel-forma))
@@ -237,18 +225,19 @@
    ?e <- (estado (fase preguntas))
    =>
    (bind ?edad (preguntar-edad))
-   (bind ?motivos (if (eq ?edad EOF) then (create$ incompleto) else (hacer-parq ?edad)))
-   (if (= (length$ ?motivos) 0) then
-      (bind ?sexo (preguntar-sexo))
-      (if (eq ?sexo EOF) then
-         (bind ?motivos (create$ incompleto))))
+   (bind ?motivos
+      (if (eq ?edad EOF)
+         then (create$ incompleto)
+         else (hacer-parq ?edad)))
    (assert (cribado-previo (motivos ?motivos)))
-   (if (= (length$ ?motivos) 0) then
-      (crear-perfil ?edad ?sexo)
-      (modify ?e (fase evaluacion))
-    else
-      (modify ?e (fase salida))))
 
+   (if (= (length$ ?motivos) 0)
+      then
+         (crear-perfil ?edad)
+         (modify ?e (fase evaluacion))
+      else
+         (modify ?e (fase salida)))
+)
 
 ; =============================================
 ; Evaluacion del perfil del usuario
