@@ -23,8 +23,19 @@
 
 
 ; Modulo 1: preguntas y evaluacion 
+; Las respuestas afirmativas se registran como motivos para aplazar el plan y consultar al médico
+(deftemplate cribado-previo
+   (multislot motivos (type SYMBOL)
+      (allowed-symbols
+         restriccion-cardiaca pecho-esfuerzo pecho-reposo mareo-desmayo
+         articulaciones medicacion otro-motivo incompleto)))
+
 (deftemplate perfil-usuario
    (slot edad (type INTEGER))
+   (slot sexo
+      (type SYMBOL)
+      (allowed-symbols hombre mujer)
+      (default ?NONE))
    (slot nivel-forma
       (type SYMBOL)
       (allowed-symbols sedentario bajo medio alto))
