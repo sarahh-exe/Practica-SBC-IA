@@ -288,24 +288,16 @@
   (perfil-recibido-seleccion (historial-caidas ?caidas)
                                  (movilidad ?mov))
   (test (or (> ?caidas 0) (neq ?mov normal)))
-  ?ev <- (ejercicio-evaluado (nombre ?nombre&:(or (eq ?nombre Caminar)
-                                                  (eq ?nombre Caminar_Paso_Ligero)
-                                                  (eq ?nombre Caminar_Talon_Punta)
-                                                  (eq ?nombre Apoyo_Unipodal_Asistido)
-                                                  (eq ?nombre Sentarse_Levantarse_Sin_Manos)
-                                                  (eq ?nombre Natacion)
-                                                  (eq ?nombre Elevacion_Lateral_Pierna)
-                                                  (eq ?nombre Elevacion_Talones)
-                                                  (eq ?nombre Sentarse_Levantarse)))
+  (object (is-a Ejercicio) (nombre_ejercicio ?nombre)
+          (precaucion_movilidad ?detalle&~""))
+  ?ev <- (ejercicio-evaluado (nombre ?nombre)
                              (estado-adecuacion ?est&~no-adecuado))
   (not (precaucion-ejercicio (nombre ?nombre) (tipo-precaucion caidas-movilidad)))
   =>
   (assert (precaucion-ejercicio
             (nombre ?nombre)
             (tipo-precaucion caidas-movilidad)
-            (detalle (str-cat "Precaucion por caidas=" ?caidas
-                              " / movilidad=" ?mov
-                              ": entorno despejado, apoyo seguro y evitar giros bruscos."))))
+            (detalle ?detalle)))
   (modify ?ev
           (estado-adecuacion condicionado)
           (motivo (str-cat "Condicionado por caidas=" ?caidas
@@ -346,8 +338,7 @@
      (origen seleccion)
      (gravedad aviso)
      (mensaje (str-cat "Aviso por caidas recurrentes: "
-                        ?caidas " caidas. " ?detalle))))
-  (printout t "[SALUD] AVISO: " ?detalle crlf))
+                        ?caidas " caidas. " ?detalle)))))
 
 ;;; ---------------------------------------------------------------------
 ;;; 5. Priorizacion cualitativa (sin puntuaciones numericas)
@@ -543,8 +534,7 @@
   ?st <- (estado (fase seleccion))
   (exists (ejercicio-candidato))
   =>
-  (modify ?st (fase planificacion))
-  (printout t "[SALUD] Seleccion finalizada. Pasando a planificacion." crlf))
+  (modify ?st (fase planificacion)))
 
 (defrule salud-finalizar-seleccion-sin-candidatos
   (declare (salience -10))

@@ -3,30 +3,83 @@
 ; Preguntas
 ; =============================================
 
+; El PAR-Q está previsto para personas de 15 a 69 años.
+; Para mayores de 69, se usan las respuestas como precaución adicional
+(deffunction preguntar-si-no (?pregunta)
+   (printout t ?pregunta " (sí/no): ")
+   (bind ?respuesta (read))
+   (while (neq ?respuesta EOF) do
+      (if (lexemep ?respuesta) then
+         (bind ?respuesta (lowcase ?respuesta))
+         (if (member$ ?respuesta (create$ si sí sÍ "si" "sí" "sÍ")) then (return si))
+         (if (member$ ?respuesta (create$ no "no")) then (return no)))
+      (printout t "Por favor, responda sí o no: ")
+      (bind ?respuesta (read)))
+   EOF)
+
+(deffunction hacer-parq (?edad)
+   (printout t crlf "================================================================" crlf
+               "PAR-Q · Cuestionario previo a la actividad física" crlf)
+   (if (> ?edad 69) then
+      (printout t "Aunque el PAR-Q está previsto para personas de 15 a 69 años, en su caso utilizaremos sus respuestas como precaución adicional antes de decidir si podemos generar un plan" crlf))
+   (bind ?motivos (create$))
+   (bind ?preguntas
+      (create$
+         restriccion-cardiaca "¿Alguna vez le ha dicho su médico que tiene un problema de corazón y que solo debería hacer la actividad física que le recomiende?"
+         pecho-esfuerzo "¿Siente dolor en el pecho cuando hace actividad física?"
+         pecho-reposo "En el último mes, ¿le ha dolido el pecho mientras no hacía ejercicio?"
+         mareo-desmayo "¿Pierde el equilibrio por mareos o se ha desmayado alguna vez?"
+         articulaciones "¿Tiene algún problema en los huesos o las articulaciones que podría empeorar si aumenta su actividad física?"
+         medicacion "¿Toma actualmente, por indicación de su médico, medicación para la tensión arterial o el corazón?"
+         otro-motivo "¿Conoce algún otro motivo por el que no debería hacer actividad física?"))
+   (loop-for-count (?i 1 (div (length$ ?preguntas) 2)) do
+      (bind ?pos (* ?i 2))
+      (printout t crlf)
+      (bind ?respuesta (preguntar-si-no (str-cat ?i ". " (nth$ ?pos ?preguntas))))
+      (if (eq ?respuesta EOF) then
+         (return (create$ ?motivos incompleto)))
+      (if (eq ?respuesta si) then
+         (bind ?motivos (create$ ?motivos (nth$ (- ?pos 1) ?preguntas)))))
+   ?motivos)
+
 (deffunction preguntar-edad ()
-   (printout t "Introduce tu edad (65-120): ")
+   (printout t crlf "● Indique su edad (65-120): ")
    (bind ?edad (read))
 
-   (while (or (not (integerp ?edad)) (< ?edad 65) (> ?edad 120)) do
-      (printout t "Edad invalida. Introduce una edad entre 65 y 120: ")
+   (while (and (neq ?edad EOF)
+               (or (not (integerp ?edad)) (< ?edad 65) (> ?edad 120))) do
+      (printout t "Edad no válida. Indique una edad entre 65 y 120: ")
       (bind ?edad (read)))
    ?edad)
+
+
+(deffunction preguntar-sexo ()
+   (printout t crlf "● Indique su sexo (hombre/mujer): ")
+   (bind ?respuesta (read))
+   (while (neq ?respuesta EOF) do
+      (if (symbolp ?respuesta) then
+         (bind ?respuesta (lowcase ?respuesta))
+         (if (member$ ?respuesta (create$ hombre mujer)) then
+            (return ?respuesta)))
+      (printout t "Opción no válida. Escriba hombre o mujer: ")
+      (bind ?respuesta (read)))
+   EOF)
 
 
 (deffunction preguntar-nivel-forma ()
 
    (printout t crlf)
-   (printout t "===== NIVEL DE FORMA FISICA =====" crlf)
+   (printout t "==================== NIVEL DE FORMA FISICA =====================" crlf)
    (printout t "sedentario - No realizo ejercicio fisico habitualmente" crlf)
    (printout t "bajo       - Realizo actividad fisica ocasionalmente" crlf)
    (printout t "medio      - Realizo actividad fisica varias veces por semana" crlf)
    (printout t "alto       - Realizo ejercicio fisico frecuentemente e intenso" crlf)
-   (printout t "================================" crlf)
-   (printout t "Introduce tu nivel de forma (sedentario/bajo/medio/alto): ")
+   (printout t "================================================================" crlf)
+   (printout t crlf "● Indique su nivel de forma (sedentario/bajo/medio/alto): ")
    (bind ?forma (read))
 
    (while (not (member$ ?forma (create$ sedentario bajo medio alto))) do
-      (printout t "Forma invalida. Introduce sedentario, bajo, medio o alto: ")
+      (printout t "Nivel no válido. Escriba sedentario, bajo, medio o alto: ")
       (bind ?forma (read)))
 
    ?forma)
@@ -35,7 +88,7 @@
 (deffunction preguntar-borg ()
 
    (printout t crlf)
-   (printout t "===== ESCALA DE BORG (6-20) =====" crlf)
+   (printout t "==================== ESCALA DE BORG (6-20) =====================" crlf)
    (printout t " 6  - Ningun esfuerzo" crlf)
    (printout t " 9  - Muy ligero" crlf)
    (printout t "11  - Ligero" crlf)
@@ -43,30 +96,30 @@
    (printout t "15  - Duro" crlf)
    (printout t "17  - Muy duro" crlf)
    (printout t "20  - Esfuerzo maximo" crlf)
-   (printout t "-1  - No puedo valorar esta actividad" crlf crlf)
-   (printout t "==============================" crlf)
-   (printout t "Que esfuerzo sientes al caminar a tu ritmo habitual (6-20 o -1)? ")
+   (printout t "-1  - No puedo valorar esta actividad" crlf)
+   (printout t "================================================================" crlf)
+   (printout t crlf "● ¿Qué esfuerzo siente al caminar a su ritmo habitual (6-20 o -1)? ")
    (bind ?borg (read))
 
    (while (or (not (integerp ?borg))
               (and (neq ?borg -1)
                    (or (< ?borg 6) (> ?borg 20)))) do
 
-      (printout t "Valor invalido. Introduce un numero entre 6 y 20, o -1: ")
+      (printout t "Valor no válido. Introduzca un número entre 6 y 20, o -1: ")
       (bind ?borg (read)))
 
    ?borg)
 
 
 (deffunction preguntar-caidas ()
-   (printout t "Cuantas caidas has sufrido en los ultimos 12 meses? ")
+   (printout t crlf "● ¿Cuántas caídas ha sufrido en los últimos 12 meses? ")
    (bind ?caidas (read))
 
    (while (or (not (integerp ?caidas))
               (< ?caidas 0)
               (> ?caidas 100)) do
 
-      (printout t "Valor invalido. Introduce un numero entre 0 y 100: ")
+      (printout t "Valor no válido. Introduzca un número entre 0 y 100: ")
       (bind ?caidas (read)))
 
    ?caidas)
@@ -75,17 +128,17 @@
 (deffunction preguntar-movilidad ()
 
    (printout t crlf)
-   (printout t "===== NIVEL DE MOVILIDAD =====" crlf)
+   (printout t "====================== NIVEL DE MOVILIDAD ======================" crlf)
    (printout t "normal  - Puedo moverme sin dificultades importantes" crlf)
    (printout t "reducida - Tengo dificultades o necesito alguna ayuda" crlf)
    (printout t "severa  - Tengo muchas dificultades o necesito asistencia" crlf)
-   (printout t "==============================" crlf)
-   (printout t "Introduce tu nivel de movilidad (normal/reducida/severa): ")
+   (printout t "================================================================" crlf)
+   (printout t crlf "● Indique su nivel de movilidad (normal/reducida/severa): ")
    (bind ?movilidad (read))
 
    (while (not (member$ ?movilidad (create$ normal reducida severa))) do
 
-      (printout t "Valor invalido. Introduce normal, reducida o severa: ")
+      (printout t "Valor no válido. Escriba normal, reducida o severa: ")
       (bind ?movilidad (read)))
 
    ?movilidad)
@@ -94,7 +147,7 @@
 (deffunction preguntar-condiciones ()
 
    (printout t crlf)
-   (printout t "===== CONDICIONES DE SALUD =====" crlf)
+   (printout t "===================== CONDICIONES DE SALUD =====================" crlf)
    (printout t "1 - Diabetes" crlf)
    (printout t "2 - Sobrepeso u obesidad" crlf)
    (printout t "3 - Hipertension o problemas cardiovasculares" crlf)
@@ -102,19 +155,19 @@
    (printout t "5 - Osteoporosis" crlf)
    (printout t "6 - Problemas musculoesqueleticos" crlf)
    (printout t "0 - Terminar seleccion" crlf)
-   (printout t "================================" crlf)
+   (printout t "================================================================" crlf)
 
    (bind ?condiciones (create$))
    (bind ?opcion -1)
 
    (while (neq ?opcion 0) do
 
-      (printout t "Selecciona una condicion (0 para terminar): ")
+      (printout t crlf "● Seleccione una condición (0 para terminar): ")
       (bind ?opcion (read))
 
       (if (or (not (integerp ?opcion)) (< ?opcion 0) (> ?opcion 6))
          then
-         (printout t "Opcion invalida." crlf)
+         (printout t "Opción no válida." crlf)
 
        else
          (if (neq ?opcion 0)
@@ -141,10 +194,9 @@
 ; Crear Perfil
 ; =============================================
 
-(deffunction crear-perfil ()
+(deffunction crear-perfil (?edad ?sexo)
 
    ; 1. Recoger las respuestas
-   (bind ?edad (preguntar-edad))
    (bind ?forma (preguntar-nivel-forma))
    (bind ?borg (preguntar-borg))
    (bind ?caidas (preguntar-caidas))
@@ -165,6 +217,7 @@
    (assert
       (perfil-usuario
          (edad ?edad)
+         (sexo ?sexo)
          (nivel-forma ?forma)
          (nivel-programa pendiente)
          (borg ?borg)
@@ -172,7 +225,7 @@
          (movilidad ?movilidad)
          (condiciones ?condiciones)))
 
-   (printout t crlf "Perfil creado correctamente." crlf)
+   (printout t crlf "Preparando su programa semanal..." crlf)
 )
 
 
@@ -183,9 +236,18 @@
 (defrule iniciar-preguntas
    ?e <- (estado (fase preguntas))
    =>
-   (crear-perfil)
-   (modify ?e (fase evaluacion))
-)
+   (bind ?edad (preguntar-edad))
+   (bind ?motivos (if (eq ?edad EOF) then (create$ incompleto) else (hacer-parq ?edad)))
+   (if (= (length$ ?motivos) 0) then
+      (bind ?sexo (preguntar-sexo))
+      (if (eq ?sexo EOF) then
+         (bind ?motivos (create$ incompleto))))
+   (assert (cribado-previo (motivos ?motivos)))
+   (if (= (length$ ?motivos) 0) then
+      (crear-perfil ?edad ?sexo)
+      (modify ?e (fase evaluacion))
+    else
+      (modify ?e (fase salida))))
 
 
 ; =============================================
@@ -316,10 +378,7 @@
    (assert
       (objetivo-prioritario
          (nombre Flexibilidad)
-         (prioridad ?flexibilidad)))
-
-   (printout t crlf "Objetivos prioritarios calculados." crlf)
-)
+         (prioridad ?flexibilidad))))
 
 
 ; =============================================
@@ -341,6 +400,4 @@
    (objetivo-prioritario (nombre Flexibilidad))
 
    =>
-   (modify ?e (fase seleccion))
-   (printout t crlf "Evaluacion terminada. Pasando a seleccion." crlf)
-)
+   (modify ?e (fase seleccion)))
