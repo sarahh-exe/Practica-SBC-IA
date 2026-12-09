@@ -9,8 +9,8 @@
 
 (deffunction salida-imprimir-incidencias (?gravedad)
    (bind ?mostradas (create$))
-   (do-for-all-facts ((?i incidencia)) (and (eq ?i:gravedad ?gravedad)
-           (or (neq ?gravedad aviso) (neq ?i:origen seleccion)))
+   (do-for-all-facts ((?i incidencia))
+      (eq ?i:gravedad ?gravedad)
       (if (not (member$ ?i:mensaje ?mostradas)) then
          (printout t "- " ?i:mensaje crlf)
          (bind ?mostradas (create$ ?mostradas ?i:mensaje)))))

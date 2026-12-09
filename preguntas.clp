@@ -205,7 +205,6 @@
    (assert
       (perfil-usuario
          (edad ?edad)
-         (sexo ?sexo)
          (nivel-forma ?forma)
          (nivel-programa pendiente)
          (borg ?borg)
