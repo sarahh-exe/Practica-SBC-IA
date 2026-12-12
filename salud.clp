@@ -183,27 +183,28 @@
 
 ;;; Comprueba contraindicaciones de la ontologia.
 ;;; Si el ejercicio esta contraindicado para una condicion del perfil y aun no
-;;; esta descartado, pasa su estado de adecuacion a 'no-adecuado'.(defrule salud-restringir-contraindicado-ontologia
-  (declare (salience 29))
-  (estado (fase seleccion))
-  (perfil-recibido-seleccion (condiciones $?conds))
-  (object (is-a Ejercicio)
-          (nombre_ejercicio ?nombre)
-          (contraindicado_para $?contras))
-  (test (> (length$ ?contras) 0))
-  ?ev <- (ejercicio-evaluado (nombre ?nombre)
-                              (estado-adecuacion ?est&~no-adecuado))
-  =>
-  (bind ?excluir FALSE)
-  (foreach ?c ?conds
-    (bind ?inst-cond (condicion-a-instancia ?c))
-    (if (and (neq ?inst-cond FALSE)
-             (member$ ?inst-cond ?contras)) then
-      (bind ?excluir TRUE)))
-  (if ?excluir then
-    (modify ?ev
-      (estado-adecuacion no-adecuado)
-      (motivo "Contraindicado para una condicion declarada en el perfil."))))
+;;; esta descartado, pasa su estado de adecuacion a 'no-adecuado'.
+(defrule salud-restringir-contraindicado-ontologia
+    (declare (salience 29))
+    (estado (fase seleccion))
+    (perfil-recibido-seleccion (condiciones $?conds))
+    (object (is-a Ejercicio)
+            (nombre_ejercicio ?nombre)
+            (contraindicado_para $?contras))
+    (test (> (length$ ?contras) 0))
+    ?ev <- (ejercicio-evaluado (nombre ?nombre)
+                               (estado-adecuacion ?est&~no-adecuado))
+    =>
+    (bind ?excluir FALSE)
+    (foreach ?c ?conds
+        (bind ?inst-cond (condicion-a-instancia ?c))
+        (if (and (neq ?inst-cond FALSE)
+                 (member$ ?inst-cond ?contras)) then
+        (bind ?excluir TRUE)))
+    (if ?excluir then
+        (modify ?ev
+        (estado-adecuacion no-adecuado)
+        (motivo "Contraindicado para una condicion declarada en el perfil."))))
 
 ;;; CAIDAS:
 ;;; 0 caidas: no hay restriccion por caidas.
