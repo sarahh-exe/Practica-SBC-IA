@@ -1,10 +1,13 @@
 
-; =============================================
+; -----------------------------------------------
 ; Preguntas
-; =============================================
+; -----------------------------------------------
+
 
 ; El PAR-Q está previsto para personas de 15 a 69 años.
 ; Para mayores de 69, se usan las respuestas como precaución adicional
+
+; Pregunta al usuario y comprueba que responda sí o no.
 (deffunction preguntar-si-no (?pregunta)
    (printout t ?pregunta " (sí/no): ")
    (bind ?respuesta (read))
@@ -17,12 +20,15 @@
       (bind ?respuesta (read)))
    EOF)
 
+; Realiza las 7 preguntas del PAR-Q y guarda los motivos de riesgo detectados.
 (deffunction hacer-parq (?edad)
    (printout t crlf "================================================================" crlf
                "PAR-Q · Cuestionario previo a la actividad física" crlf)
    (if (> ?edad 69) then
       (printout t "Aunque el PAR-Q está previsto para personas de 15 a 69 años, en su caso utilizaremos sus respuestas como precaución adicional antes de decidir si podemos generar un plan" crlf))
    (bind ?motivos (create$))
+
+   ; Cada pregunta tiene un identificador y su texto correspondiente.
    (bind ?preguntas
       (create$
          restriccion-cardiaca "¿Alguna vez le ha dicho su médico que tiene un problema de corazón y que solo debería hacer la actividad física que le recomiende?"
@@ -32,6 +38,8 @@
          articulaciones "¿Tiene algún problema en los huesos o las articulaciones que podría empeorar si aumenta su actividad física?"
          medicacion "¿Toma actualmente, por indicación de su médico, medicación para la tensión arterial o el corazón?"
          otro-motivo "¿Conoce algún otro motivo por el que no debería hacer actividad física?"))
+
+   ; Recorremos las preguntas y guardamos las que tienen respuesta afirmativa.
    (loop-for-count (?i 1 (div (length$ ?preguntas) 2)) do
       (bind ?pos (* ?i 2))
       (printout t crlf)
@@ -42,6 +50,7 @@
          (bind ?motivos (create$ ?motivos (nth$ (- ?pos 1) ?preguntas)))))
    ?motivos)
 
+; Pide la edad y valida que esté entre 65 y 120 años.
 (deffunction preguntar-edad ()
    (printout t crlf "● Indique su edad (65-120): ")
    (bind ?edad (read))
@@ -53,7 +62,7 @@
    ?edad)
 
 
-
+; Permite elegir uno de los cuatro niveles de forma física.
 (deffunction preguntar-nivel-forma ()
 
    (printout t crlf)
@@ -73,6 +82,8 @@
    ?forma)
 
 
+; Recoge el esfuerzo percibido según la escala de Borg.
+; Se permite -1 cuando el usuario no puede valorarlo.
 (deffunction preguntar-borg ()
 
    (printout t crlf)
@@ -99,6 +110,7 @@
    ?borg)
 
 
+; Pregunta las caídas de los últimos 12 meses y comprueba que el número sea válido.
 (deffunction preguntar-caidas ()
    (printout t crlf "● ¿Cuántas caídas ha sufrido en los últimos 12 meses? ")
    (bind ?caidas (read))
@@ -113,6 +125,7 @@
    ?caidas)
 
 
+; Recoge el nivel de movilidad y valida una de las tres opciones.
 (deffunction preguntar-movilidad ()
 
    (printout t crlf)
@@ -132,6 +145,8 @@
    ?movilidad)
 
 
+; Permite seleccionar varias condiciones de salud del catálogo.
+; La opción 0 termina la selección y no se permiten condiciones repetidas.
 (deffunction preguntar-condiciones ()
 
    (printout t crlf)
@@ -160,6 +175,7 @@
        else
          (if (neq ?opcion 0)
             then
+            ; Convertimos el número elegido en su instancia de la ontología.
             (bind ?condicion
                (nth$ ?opcion
                   (create$
@@ -177,10 +193,9 @@
 
    ?condiciones)
 
-
-; =============================================
+; -----------------------------------------------
 ; Crear Perfil
-; =============================================
+; -----------------------------------------------
 
 (deffunction crear-perfil (?edad)
 
@@ -216,9 +231,9 @@
 )
 
 
-; =============================================
+; -----------------------------------------------
 ; INICIO AUTOMATICO DE PREGUNTAS
-; =============================================
+; -----------------------------------------------
 
 (defrule iniciar-preguntas
    ?e <- (estado (fase preguntas))
@@ -238,9 +253,9 @@
          (modify ?e (fase salida)))
 )
 
-; =============================================
+; -----------------------------------------------
 ; Evaluacion del perfil del usuario
-; =============================================
+; -----------------------------------------------
 
 ; Usuarios sedentarios o con forma fisica baja
 (defrule programa-inicial
@@ -275,9 +290,9 @@
 )
 
 
-; =============================================
+; -----------------------------------------------
 ; ASIGNACION DE OBJETIVOS PRIORITARIOS
-; =============================================
+; -----------------------------------------------
 
 (defrule asignar-objetivos-prioritarios
 
@@ -369,9 +384,9 @@
          (prioridad ?flexibilidad))))
 
 
-; =============================================
+; -----------------------------------------------
 ; FINALIZACION DE LA EVALUACION
-; =============================================
+; -----------------------------------------------
 
 (defrule terminar-evaluacion
 

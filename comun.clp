@@ -1,17 +1,8 @@
-; =====================================================================
-; PRACTICA SBC - IA (UPC/FIB)
-; Compatible con CLIPS 6.4.2
-;
-; SOLO contiene estructuras de hechos. No contiene reglas ni ejemplos.
-;
-; Convenciones:
-; - Los simbolos son sensibles a mayusculas/minusculas.
-; - Los nombres de ejercicios y condiciones deben coincidir con la
-;   ontologia convertida a CLIPS (ej.: Caminar, Condicion_Diabetes).
-; - La duracion siempre se expresa en minutos.
-; - Borg = -1 significa "aun no preguntado". 
-; - Las reglas que generen un candidato deben haber comprobado su seguridad.
-; =====================================================================
+
+; -----------------------------------------------
+; Comun
+; -----------------------------------------------
+
 
 ; Estado del razonamiento (controlado desde main.clp) 
 (deftemplate estado
